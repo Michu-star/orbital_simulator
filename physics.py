@@ -2,9 +2,10 @@ import numpy as np
 from physicslib.ode import *
 
 class Body:
-    def __init__(self, mass, initial_state):
+    def __init__(self, mass, initial_state, color=(0.5, 0.5, 0.5)):
         self.mass = mass
         self.initial_state = initial_state.flatten()
+        self.color = color
 
 class Simulation:
     def __init__(self, bodies, G):
