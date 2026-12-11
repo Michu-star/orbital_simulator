@@ -1,11 +1,23 @@
 import numpy as np
 from physicslib.ode import *
+from scipy.integrate import solve_ivp
+
+# All 3 in SI units
+AU = 1.496e11
+EARTH_MASS = 5.97e24
+YEAR = 3600*24*365.25
 
 class Body:
-    def __init__(self, mass, initial_state, color=(0.5, 0.5, 0.5)):
+    # Mass in Earth masses, initial state in a.u./Earth year, but radius in km and density in g/cm^3
+    def __init__(self, initial_state, mass, radius=None, density=5, color=(0.5, 0.5, 0.5)):
         self.mass = mass
         self.initial_state = initial_state.flatten()
         self.color = color
+        if radius is None:
+            unit_corr_factor = (1000 * EARTH_MASS) ** (1/3) / 100 / AU
+            self.r = (3 * mass / (4 * np.pi * density)) ** (1/3) * unit_corr_factor
+        else:
+            self.r = radius / AU * 1000
 
 class Simulation:
     def __init__(self, bodies, G):
@@ -14,6 +26,8 @@ class Simulation:
         self.N = len(bodies)
         self.identity_matrix = np.eye(self.N)
         self.G = G
+        self.radii = np.array([body.r for body in bodies])
+        self.radii_sum = self.radii[None, :] + self.radii[:, None]
 
     def state_derivative(self, t, state):
         state = state.reshape((self.N, 6))
@@ -31,11 +45,40 @@ class Simulation:
     def evolve(self, t):
         initial_system_state = np.concatenate([body.initial_state for body in self.bodies])
 
-        sol = rk4(t, initial_system_state, self.state_derivative, args=())
+        #sol = rk4(t, initial_system_state, self.state_derivative, args=())
+        #sol = sol.reshape((len(t), len(self.bodies), 6))
 
-        sol = sol.reshape((len(t), len(self.bodies), 6))
+        def collision(t, state, tol=3):
+            state = state.reshape((self.N, 6))
+            r = state[:, :-3]
 
-        return sol
+            dr = r[None, :, :] - r[:, None, :]
+            d_safe = np.linalg.norm(dr, axis=2)
+            np.fill_diagonal(d_safe, np.inf)
+
+            return np.min(d_safe - tol * self.radii_sum)
+
+        collision.terminal = True
+        collision.direction = -1
+
+        events = [collision]
+
+        sol = solve_ivp(self.state_derivative,
+                        (t[0], t[-1]),
+                        initial_system_state,
+                        method='RK45',
+                        t_eval=t,
+                        rtol=1e-9,
+                        atol=1e-12,
+                        events=events)
+
+        if len(sol.t_events[0]) > 0:
+            sol_t = np.concatenate([sol.t, sol.t_events[0]])
+            sol_y = np.concatenate([sol.y.T, sol.y_events[0]]).reshape((len(sol_t), len(self.bodies), 6))
+
+            return sol_t, sol_y, sol.t_events, sol.y_events
+        else:
+            return sol.t, sol.y.T.reshape((len(sol.t), len(self.bodies), 6)), sol.t_events, sol.y_events
 
     def get_energy(self, solution):
         result = np.zeros(len(solution))
