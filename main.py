@@ -169,8 +169,8 @@ def main():
         color=(1, 0.878, 0)
     )
 
-    bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune, sun2]
-    #bodies_list = [body1, body2, body3, body4, body5]
+    #bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune, sun2]
+    bodies_list = [body1, body2, body3, body4, body5]
 
     G = 6.674e-11 * EARTH_MASS * AU**-3 * YEAR**2
 
@@ -186,7 +186,10 @@ def main():
     momentum = simulation.get_momentum(sol_y, sol_m)
 
     angular_momentum = simulation.get_angular_momentum(sol_y, sol_m)
-    relative_ang_momentum_err = (angular_momentum[:, 2] - angular_momentum[0, 2]) / angular_momentum[0, 2]
+    if angular_momentum[0, 2] != 0:
+        relative_ang_momentum_err = (angular_momentum[:, 2] - angular_momentum[0, 2]) / angular_momentum[0, 2]
+    else:
+        relative_ang_momentum_err = angular_momentum[:, 2] - angular_momentum[0, 2]
 
 
     draw_window(simulation, sol_y, sol_t, relative_energy_error, momentum, 0, relative_ang_momentum_err)

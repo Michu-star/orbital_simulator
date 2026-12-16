@@ -19,14 +19,15 @@ class Body:
             self.r = radius / AU * 1000
 
 class Simulation:
-    def __init__(self, bodies, G):
+    def __init__(self, bodies, G, tol=3):
         self.bodies = bodies
         self.m = np.array([body.mass for body in bodies])
         self.N = len(bodies)
         self.G = G
         self.radii = np.array([body.r for body in bodies])
+        self.tol = tol
 
-    def find_gaps(self, state, radii_sum, tol=3):
+    def find_gaps(self, state, radii_sum):
         state = state.reshape((-1, 6))
         r = state[:, :-3]
 
@@ -34,7 +35,7 @@ class Simulation:
         d_safe = np.linalg.norm(dr, axis=2)
         np.fill_diagonal(d_safe, np.inf)
 
-        return d_safe - tol * radii_sum
+        return d_safe - self.tol * radii_sum
 
     def find_colliding_pair(self, gaps, active):
         i_act, j_act = np.unravel_index(np.argmin(gaps), gaps.shape)
@@ -76,8 +77,6 @@ class Simulation:
 
             gaps = self.find_gaps(current_state[active], rsum_act)
 
-        return masses, radii, active
-
     def state_derivative(self, t, state, m_active, eye_active):
         state = state.reshape((-1, 6))
 
@@ -92,10 +91,15 @@ class Simulation:
         return np.concatenate((v, a), axis=1).flatten()
 
     def evolve(self, t):
-        active = np.ones(len(self.bodies), dtype=bool)
         masses = self.m.copy()
         radii = self.radii.copy()
+        active = np.ones(len(self.bodies), dtype=bool)
         current_state = np.array([body.initial_state for body in self.bodies], dtype=float)
+
+        # Merge initially overlapping bodies
+        r_act = radii[active]
+        rsum_act = r_act[None, :] + r_act[:, None]
+        self.resolve_collisions(current_state, masses, radii, active, rsum_act)
 
         t_curr = t[0]
         t_remaining = t
@@ -124,6 +128,8 @@ class Simulation:
                             atol=1e-12,
                             events=collision)
 
+            if not sol.success: raise RuntimeError(sol.message)
+
             seg_t, seg_y, collided = self.unpack_segment(sol, active)
 
             t_chunks.append(seg_t)
@@ -138,7 +144,7 @@ class Simulation:
 
             current_state = seg_y[-1].copy()
 
-            masses, radii, active = self.resolve_collisions(current_state, masses, radii, active, rsum_act)
+            self.resolve_collisions(current_state, masses, radii, active, rsum_act)
 
             t_curr = seg_t[-1]
             t_remaining = t[t > t_curr]
@@ -178,9 +184,11 @@ class Simulation:
             r_ref = state_cm[:, :3]
             v_ref = state_cm[:, 3:]
         elif ref_point.ndim == 1:
-            r_ref, v_ref = ref_point[None, :]
+            r_ref = ref_point[None, :3]
+            v_ref = ref_point[None, 3:]
         elif ref_point.ndim == 2:
-            r_ref, v_ref = ref_point
+            r_ref = ref_point[:, :3]
+            v_ref = ref_point[:, 3:]
         else:
             raise NotImplementedError
 
