@@ -109,7 +109,68 @@ def main():
         color=(0.208, 0.404, 0.831)
     )
 
-    bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune]
+    sun2 = Body(
+        np.array([
+            [4, 0, 0],
+            [-4, -0.003369, 0]
+        ]),
+        3329500,
+        6960000,
+        color=(1, 0.878, 0)
+    )
+
+    body1 = Body(
+        np.array([
+            [0, 0, 0],
+            [0, 0, 0]
+        ]),
+        332950,
+        696000,
+        color=(1, 0.878, 0)
+    )
+
+    body2 = Body(
+        np.array([
+            [2, 0, 0],
+            [0, 0, 0]
+        ]),
+        332950,
+        696000,
+        color=(1, 0.878, 0)
+    )
+
+    body3 = Body(
+        np.array([
+            [-2, 0, 0],
+            [0, 0, 0]
+        ]),
+        332950,
+        696000,
+        color=(1, 0.878, 0)
+    )
+
+    body4 = Body(
+        np.array([
+            [0, 2, 0],
+            [0, 0, 0]
+        ]),
+        332950,
+        696000,
+        color=(1, 0.878, 0)
+    )
+
+    body5 = Body(
+        np.array([
+            [0, -2, 0],
+            [0, 0, 0]
+        ]),
+        332950,
+        696000,
+        color=(1, 0.878, 0)
+    )
+
+    bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune, sun2]
+    #bodies_list = [body1, body2, body3, body4, body5]
 
     G = 6.674e-11 * EARTH_MASS * AU**-3 * YEAR**2
 
@@ -117,18 +178,18 @@ def main():
 
     simulation = Simulation(bodies_list, G)
 
-    t, solution, t_events, y_events = simulation.evolve(t)
+    sol_t, sol_y, sol_m = simulation.evolve(t)
 
-    energy = simulation.get_energy(solution)
+    energy = simulation.get_energy(sol_y, sol_m)
     relative_energy_error = (energy - energy[0]) / energy[0]
 
-    momentum = simulation.get_momentum(solution)
+    momentum = simulation.get_momentum(sol_y, sol_m)
 
-    angular_momentum = simulation.get_angular_momentum(solution)
+    angular_momentum = simulation.get_angular_momentum(sol_y, sol_m)
     relative_ang_momentum_err = (angular_momentum[:, 2] - angular_momentum[0, 2]) / angular_momentum[0, 2]
 
 
-    draw_window(simulation, solution, t, relative_energy_error, momentum, 0, relative_ang_momentum_err)
+    draw_window(simulation, sol_y, sol_t, relative_energy_error, momentum, 0, relative_ang_momentum_err)
 
 
 if __name__ == "__main__":

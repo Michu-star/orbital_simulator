@@ -1,5 +1,4 @@
 import numpy as np
-from physicslib.ode import *
 from scipy.integrate import solve_ivp
 
 # All 3 in SI units
@@ -24,118 +23,167 @@ class Simulation:
         self.bodies = bodies
         self.m = np.array([body.mass for body in bodies])
         self.N = len(bodies)
-        self.identity_matrix = np.eye(self.N)
         self.G = G
         self.radii = np.array([body.r for body in bodies])
-        self.radii_sum = self.radii[None, :] + self.radii[:, None]
 
-    def state_derivative(self, t, state):
-        state = state.reshape((self.N, 6))
+    def find_gaps(self, state, radii_sum, tol=3):
+        state = state.reshape((-1, 6))
+        r = state[:, :-3]
+
+        dr = r[None, :, :] - r[:, None, :]
+        d_safe = np.linalg.norm(dr, axis=2)
+        np.fill_diagonal(d_safe, np.inf)
+
+        return d_safe - tol * radii_sum
+
+    def find_colliding_pair(self, gaps, active):
+        i_act, j_act = np.unravel_index(np.argmin(gaps), gaps.shape)
+        active_idx = np.flatnonzero(active)
+        return active_idx[i_act], active_idx[j_act]
+
+    def unpack_segment(self, sol, active):
+        collided = len(sol.t_events[0]) > 0
+        if collided:
+            if len(sol.t) > 0:
+                seg_t = np.concatenate([sol.t, sol.t_events[0]])
+                seg_y_act = np.concatenate([sol.y.T, sol.y_events[0]])
+            else:
+                seg_t = sol.t_events[0]
+                seg_y_act = sol.y_events[0]
+        else:
+            seg_t = sol.t
+            seg_y_act = sol.y.T
+
+        seg_y = np.full((len(seg_t), self.N, 6), np.nan)
+        seg_y[:, active, :] = seg_y_act.reshape((len(seg_t), active.sum(), 6))
+
+        return seg_t, seg_y, collided
+
+    def resolve_collisions(self, current_state, masses, radii, active, rsum_act):
+        gaps = self.find_gaps(current_state[active], rsum_act)
+        while active.sum() > 1 and np.min(gaps) < 1e-12:
+            i, j = self.find_colliding_pair(gaps, active)
+
+            if masses[i] < masses[j]:
+                i, j = j, i
+
+            current_state[i] = (masses[i] * current_state[i] + masses[j] * current_state[j]) / (masses[i] + masses[j])
+            masses[i] = masses[i] + masses[j]
+            radii[i] = (radii[i] ** 3 + radii[j] ** 3) ** (1 / 3)
+            active[j] = False
+            r_act = radii[active]
+            rsum_act = r_act[None, :] + r_act[:, None]
+
+            gaps = self.find_gaps(current_state[active], rsum_act)
+
+        return masses, radii, active
+
+    def state_derivative(self, t, state, m_active, eye_active):
+        state = state.reshape((-1, 6))
 
         r = state[:, :-3]
         v = state[:, 3:]
 
         dr = r[None, :, :] - r[:, None, :]
-        d_safe = np.linalg.norm(dr, axis=2) + self.identity_matrix # adding the identity matrix prevents division by 0
+        d_safe = np.linalg.norm(dr, axis=2) + eye_active # adding the identity matrix prevents division by 0
 
-        a = np.sum(self.G * self.m[None, :, None] * dr / d_safe[:, :, None] ** 3, axis=1)
+        a = np.sum(self.G * m_active[None, :, None] * dr / d_safe[:, :, None] ** 3, axis=1)
 
         return np.concatenate((v, a), axis=1).flatten()
 
     def evolve(self, t):
-        initial_system_state = np.concatenate([body.initial_state for body in self.bodies])
+        active = np.ones(len(self.bodies), dtype=bool)
+        masses = self.m.copy()
+        radii = self.radii.copy()
+        current_state = np.array([body.initial_state for body in self.bodies], dtype=float)
 
-        #sol = rk4(t, initial_system_state, self.state_derivative, args=())
-        #sol = sol.reshape((len(t), len(self.bodies), 6))
+        t_curr = t[0]
+        t_remaining = t
+        t_chunks = []
+        y_chunks = []
+        m_chunks = []
 
-        def collision(t, state, tol=3):
-            state = state.reshape((self.N, 6))
-            r = state[:, :-3]
+        while t_curr < t[-1]:
+            m_act = masses[active]
+            eye_act = np.eye(len(m_act))
+            r_act = radii[active]
+            rsum_act = r_act[None, :] + r_act[:, None]
 
-            dr = r[None, :, :] - r[:, None, :]
-            d_safe = np.linalg.norm(dr, axis=2)
-            np.fill_diagonal(d_safe, np.inf)
+            def collision(t, state):
+                return np.min(self.find_gaps(state, rsum_act))
 
-            return np.min(d_safe - tol * self.radii_sum)
+            collision.terminal = True
+            collision.direction = -1
 
-        collision.terminal = True
-        collision.direction = -1
+            sol = solve_ivp(lambda t, y: self.state_derivative(t, y, m_act, eye_act),
+                            (t_curr, t[-1]),
+                            current_state[active].flatten(),
+                            method='RK45',
+                            t_eval=t_remaining,
+                            rtol=1e-9,
+                            atol=1e-12,
+                            events=collision)
 
-        events = [collision]
+            seg_t, seg_y, collided = self.unpack_segment(sol, active)
 
-        sol = solve_ivp(self.state_derivative,
-                        (t[0], t[-1]),
-                        initial_system_state,
-                        method='RK45',
-                        t_eval=t,
-                        rtol=1e-9,
-                        atol=1e-12,
-                        events=events)
+            t_chunks.append(seg_t)
+            y_chunks.append(seg_y)
 
-        if len(sol.t_events[0]) > 0:
-            sol_t = np.concatenate([sol.t, sol.t_events[0]])
-            sol_y = np.concatenate([sol.y.T, sol.y_events[0]]).reshape((len(sol_t), len(self.bodies), 6))
+            seg_m = np.zeros((len(seg_t), self.N))
+            seg_m[:, active] = m_act
+            m_chunks.append(seg_m)
 
-            return sol_t, sol_y, sol.t_events, sol.y_events
+            if not collided:
+                break
+
+            current_state = seg_y[-1].copy()
+
+            masses, radii, active = self.resolve_collisions(current_state, masses, radii, active, rsum_act)
+
+            t_curr = seg_t[-1]
+            t_remaining = t[t > t_curr]
+
+        sol_t = np.concatenate(t_chunks)
+        sol_y = np.concatenate(y_chunks)
+        sol_m = np.concatenate(m_chunks)
+
+        return sol_t, sol_y, sol_m
+
+    def get_energy(self, sol_y, sol_m):
+        r = sol_y[:, :, :3]
+        v = sol_y[:, :, 3:]
+
+        dr = r[:, None, :, :] - r[:, :, None, :]
+        self_potential_killer = np.zeros((self.N, self.N))
+        np.fill_diagonal(self_potential_killer, np.inf)
+        d_safe = np.linalg.norm(dr, axis=3) + self_potential_killer[None, :, :]
+
+        pot = - 0.5 * np.nansum(self.G * sol_m[:, :, None] * sol_m[:, None, :] / d_safe, axis=(1, 2))
+
+        kin = np.nansum(0.5 * sol_m * np.linalg.norm(v, axis=2) ** 2, axis=1)
+
+        return pot + kin
+
+    def get_momentum(self, sol_y, sol_m):
+        return np.nansum(sol_m[:, :, None] * sol_y[:, :, 3:], axis=1)
+
+    def get_angular_momentum(self, sol_y, sol_m, ref_point=None):
+        r = sol_y[:, :, :3]
+        v = sol_y[:, :, 3:]
+
+        if ref_point is None:
+            m_total = np.sum(sol_m[0])
+            state_cm = np.nansum(sol_m[:, :, None] * sol_y, axis=1) / m_total
+
+            r_ref = state_cm[:, :3]
+            v_ref = state_cm[:, 3:]
+        elif ref_point.ndim == 1:
+            r_ref, v_ref = ref_point[None, :]
+        elif ref_point.ndim == 2:
+            r_ref, v_ref = ref_point
         else:
-            return sol.t, sol.y.T.reshape((len(sol.t), len(self.bodies), 6)), sol.t_events, sol.y_events
+            raise NotImplementedError
 
-    def get_energy(self, solution):
-        result = np.zeros(len(solution))
-        r = solution[:, :, :3]
+        r_rel, v_rel = r - r_ref[:, None, :], v - v_ref[:, None, :]
 
-        for i, body in enumerate(self.bodies):
-            v = solution[:, i, 3:]
-
-            kin = 0.5 * body.mass * np.linalg.norm(v, axis=1) ** 2
-            pot = np.zeros(len(solution))
-            for j, body_due in enumerate(self.bodies):
-                if i >= j:
-                    continue
-                else:
-                    dr = r[:, i] - r[:, j]
-
-                    pot += (
-                            -self.G * body.mass * body_due.mass
-                            / np.linalg.norm(dr, axis=1)
-                    )
-
-            result += kin + pot
-
-        return result
-
-    def get_momentum(self, solution):
-        result = np.zeros((len(solution), 3))
-
-        for i, body in enumerate(self.bodies):
-            v = solution[:, i, 3:]
-
-            result += body.mass * v
-
-        return result
-
-    def get_angular_momentum(self, solution):
-        r = solution[:, :, :3]
-        v = solution[:, :, 3:]
-
-        r_cm = np.zeros((len(solution), 3))
-        v_cm = np.zeros((len(solution), 3))
-
-        m_total = sum(body.mass for body in self.bodies)
-
-        for i, body in enumerate(self.bodies):
-            r_cm += body.mass * r[:, i]
-            v_cm += body.mass * v[:, i]
-
-        r_cm = r_cm / m_total
-        v_cm = v_cm / m_total
-
-        result = np.zeros((len(solution), 3))
-
-        for i, body in enumerate(self.bodies):
-            r_rel = r[:, i] - r_cm
-            v_rel = v[:, i] - v_cm
-
-            result += body.mass * np.cross(r_rel, v_rel)
-
-        return result
+        return np.nansum(sol_m[:, :, None] * np.cross(r_rel, v_rel), axis=1)
