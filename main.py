@@ -169,8 +169,8 @@ def main():
         color=(1, 0.878, 0)
     )
 
-    #bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune, sun2]
-    bodies_list = [body1, body2, body3, body4, body5]
+    bodies_list = [sun, mercury, venus, moon, earth, mars, jupiter, saturn, uranus, neptune]
+    #bodies_list = [body1, body2, body3, body4, body5]
 
     G = 6.674e-11 * EARTH_MASS * AU**-3 * YEAR**2
 
